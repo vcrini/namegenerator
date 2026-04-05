@@ -26,67 +26,123 @@ func TestCapitalizeWord(t *testing.T) {
 	}
 }
 
-// ── DefaultNameLists ──────────────────────────────────────────────────────────
+// ── DefaultNameDB ─────────────────────────────────────────────────────────────
 
-func TestDefaultNameLists_NotEmpty(t *testing.T) {
-	lists := DefaultNameLists()
-	if len(lists.First) == 0 {
-		t.Error("DefaultNameLists().First is empty")
-	}
-	if len(lists.Last) == 0 {
-		t.Error("DefaultNameLists().Last is empty")
+func TestDefaultNameDB_ContainsExpectedTypes(t *testing.T) {
+	db := DefaultNameDB()
+	for _, nameType := range []string{TypeFantasy, TypeCyberpunk} {
+		lists, ok := db[nameType]
+		if !ok {
+			t.Errorf("DefaultNameDB() missing type %q", nameType)
+			continue
+		}
+		if len(lists.First) == 0 {
+			t.Errorf("DefaultNameDB()[%q].First is empty", nameType)
+		}
+		if len(lists.Last) == 0 {
+			t.Errorf("DefaultNameDB()[%q].Last is empty", nameType)
+		}
 	}
 }
 
-// ── LoadNameLists ─────────────────────────────────────────────────────────────
+// ── DefaultNameLists ──────────────────────────────────────────────────────────
 
-func TestLoadNameLists_ValidYAML(t *testing.T) {
-	data := "first:\n  - Alice\n  - Bob\nlast:\n  - Smith\n  - Jones\n"
+func TestDefaultNameLists_Fantasy(t *testing.T) {
+	lists := DefaultNameLists(TypeFantasy)
+	if len(lists.First) == 0 || len(lists.Last) == 0 {
+		t.Error("DefaultNameLists(fantasy) returned empty lists")
+	}
+}
+
+func TestDefaultNameLists_Cyberpunk(t *testing.T) {
+	lists := DefaultNameLists(TypeCyberpunk)
+	if len(lists.First) == 0 || len(lists.Last) == 0 {
+		t.Error("DefaultNameLists(cyberpunk) returned empty lists")
+	}
+}
+
+func TestDefaultNameLists_EmptyTypeDefaultsToFantasy(t *testing.T) {
+	explicit := DefaultNameLists(TypeFantasy)
+	implicit := DefaultNameLists("")
+	if len(explicit.First) != len(implicit.First) {
+		t.Error("DefaultNameLists(\"\") should equal DefaultNameLists(TypeFantasy)")
+	}
+}
+
+func TestDefaultNameLists_UnknownTypeFallsBackToFantasy(t *testing.T) {
+	lists := DefaultNameLists("unknown")
+	fantasy := DefaultNameLists(TypeFantasy)
+	if len(lists.First) != len(fantasy.First) {
+		t.Errorf("unknown type should fall back to fantasy, got %d names", len(lists.First))
+	}
+}
+
+// ── LoadNameDB ────────────────────────────────────────────────────────────────
+
+func TestLoadNameDB_ValidYAML(t *testing.T) {
+	data := "fantasy:\n  first:\n    - Alice\n    - Bob\n  last:\n    - Smith\n"
 	readFn := func(string) ([]byte, error) { return []byte(data), nil }
 
-	lists, err := LoadNameLists(readFn, "names.yml")
+	db, err := LoadNameDB(readFn, "names.yml")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	lists, ok := db[TypeFantasy]
+	if !ok {
+		t.Fatal("fantasy type missing from loaded DB")
 	}
 	if len(lists.First) != 2 || lists.First[0] != "Alice" {
 		t.Errorf("unexpected First list: %v", lists.First)
 	}
-	if len(lists.Last) != 2 || lists.Last[1] != "Jones" {
-		t.Errorf("unexpected Last list: %v", lists.Last)
-	}
 }
 
-func TestLoadNameLists_StripsWhitespace(t *testing.T) {
-	data := "first:\n  - \"  Alice  \"\n  - \"  \"\nlast:\n  - Smith\n"
+func TestLoadNameDB_StripsWhitespace(t *testing.T) {
+	data := "fantasy:\n  first:\n    - \"  Alice  \"\n    - \"  \"\n  last:\n    - Smith\n"
 	readFn := func(string) ([]byte, error) { return []byte(data), nil }
 
-	lists, err := LoadNameLists(readFn, "names.yml")
+	db, err := LoadNameDB(readFn, "names.yml")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	lists := db[TypeFantasy]
 	if len(lists.First) != 1 || lists.First[0] != "Alice" {
 		t.Errorf("expected [Alice], got %v", lists.First)
 	}
 }
 
-func TestLoadNameLists_ReadError_FallsBackToDefault(t *testing.T) {
+func TestLoadNameDB_ReadError_FallsBackToDefault(t *testing.T) {
 	readFn := func(string) ([]byte, error) { return nil, fmt.Errorf("not found") }
 
-	lists, _ := LoadNameLists(readFn, "names.yml")
-	def := DefaultNameLists()
-	if len(lists.First) != len(def.First) {
-		t.Errorf("expected default names, got %v", lists.First)
+	db, _ := LoadNameDB(readFn, "names.yml")
+	def := DefaultNameDB()
+	if len(db[TypeFantasy].First) != len(def[TypeFantasy].First) {
+		t.Errorf("expected default names on read error")
 	}
 }
 
-func TestLoadNameLists_EmptyFirstList_FallsBackToDefault(t *testing.T) {
-	data := "first:\nlast:\n  - Smith\n"
+func TestLoadNameDB_EmptyFirstList_TypeDropped(t *testing.T) {
+	data := "fantasy:\n  first:\n  last:\n    - Smith\n"
 	readFn := func(string) ([]byte, error) { return []byte(data), nil }
 
-	lists, _ := LoadNameLists(readFn, "names.yml")
-	def := DefaultNameLists()
-	if len(lists.First) != len(def.First) {
-		t.Errorf("expected default names on empty first list, got %v", lists.First)
+	db, _ := LoadNameDB(readFn, "names.yml")
+	if _, ok := db[TypeFantasy]; ok {
+		t.Error("type with empty first list should be dropped")
+	}
+}
+
+func TestLoadNameDB_MultipleTypes(t *testing.T) {
+	data := "fantasy:\n  first:\n    - Aria\n  last:\n    - Storm\ncyberpunk:\n  first:\n    - Hex\n  last:\n    - Chen\n"
+	readFn := func(string) ([]byte, error) { return []byte(data), nil }
+
+	db, err := LoadNameDB(readFn, "names.yml")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := db[TypeFantasy]; !ok {
+		t.Error("fantasy type missing")
+	}
+	if _, ok := db[TypeCyberpunk]; !ok {
+		t.Error("cyberpunk type missing")
 	}
 }
 
@@ -118,7 +174,7 @@ func TestRandomPNGName_WithBothLists(t *testing.T) {
 }
 
 func TestRandomPNGName_ReturnsFromLists(t *testing.T) {
-	lists := DefaultNameLists()
+	lists := DefaultNameLists(TypeFantasy)
 	for i := 0; i < 20; i++ {
 		name := RandomPNGName(lists)
 		parts := strings.SplitN(name, " ", 2)
@@ -152,7 +208,7 @@ func TestUniqueRandomPNGName_IsUnique(t *testing.T) {
 }
 
 func TestUniqueRandomPNGName_NoExisting(t *testing.T) {
-	lists := DefaultNameLists()
+	lists := DefaultNameLists(TypeFantasy)
 	name := UniqueRandomPNGName(nil, lists)
 	if name == "" || name == "Unknown" {
 		t.Errorf("unexpected name: %q", name)
